@@ -5,7 +5,7 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
 
   alias Jido.Chat
   alias Jido.Chat.Adapter, as: ChatAdapter
-  alias Jido.Chat.{Capabilities, FileUpload}
+  alias Jido.Chat.{Author, Capabilities, FileUpload, ReplyContext}
   alias Jido.Chat.Telegram.Adapter
 
   setup_all do
@@ -184,6 +184,8 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
     assert incoming.text == "Hello group!"
     assert incoming.username == "jane_doe"
     assert incoming.display_name == "Jane"
+    assert incoming.external_reply_to_id == nil
+    assert incoming.reply_context == nil
     assert incoming.chat_type == :group
     assert incoming.chat_title == "Test Group"
     assert incoming.external_thread_id == "999"
@@ -191,6 +193,125 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
     assert incoming.channel_meta.external_room_id == 789
     assert incoming.channel_meta.external_thread_id == "999"
     assert incoming.channel_meta.is_dm == false
+  end
+
+  test "webhook preserves an unmentioned group reply to the bot" do
+    chat =
+      Chat.new(user_name: "jido", adapters: %{telegram: Adapter})
+      |> Chat.on_subscribed_message(fn thread, incoming ->
+        send(self(), {:routed_reply, thread.id, incoming})
+      end)
+      |> Chat.subscribe("telegram:-789")
+
+    update = %{
+      "message" => %{
+        "message_id" => 456,
+        "chat" => %{"id" => -789, "type" => "group"},
+        "from" => %{"id" => 111, "first_name" => "Jane"},
+        "text" => "Yes",
+        "reply_to_message" => %{
+          "message_id" => 455,
+          "text" => "Continue?",
+          "from" => %{"id" => 222, "first_name" => "Jido", "username" => "jido", "is_bot" => true}
+        }
+      }
+    }
+
+    assert {:ok, _chat, incoming} = Adapter.handle_webhook(chat, update)
+    refute incoming.was_mentioned
+    assert incoming.external_room_id == -789
+    assert incoming.external_thread_id == nil
+    assert incoming.external_reply_to_id == 455
+
+    assert %ReplyContext{
+             external_message_id: 455,
+             text: "Continue?",
+             author: %Author{user_id: "222", user_name: "jido", full_name: "Jido", is_bot: true}
+           } = incoming.reply_context
+
+    assert_received {:routed_reply, "telegram:-789", ^incoming}
+  end
+
+  test "webhook keeps the forum topic separate from an ExGram reply target" do
+    chat = Chat.new(user_name: "jido", adapters: %{telegram: Adapter})
+    forum = %ExGram.Model.Chat{id: -789, type: "supergroup", is_forum: true}
+
+    message = %ExGram.Model.Message{
+      message_id: 456,
+      message_thread_id: 99,
+      is_topic_message: true,
+      chat: forum,
+      text: "I see it",
+      reply_to_message: %ExGram.Model.Message{
+        message_id: 455,
+        message_thread_id: 99,
+        chat: forum,
+        caption: "Look at this",
+        from: %ExGram.Model.User{id: 222, is_bot: true, first_name: "Jido"}
+      }
+    }
+
+    update = %ExGram.Model.Update{update_id: 10, message: message}
+    assert {:ok, _chat, incoming} = Adapter.handle_webhook(chat, update)
+    refute incoming.was_mentioned
+    assert incoming.external_thread_id == "99"
+    assert incoming.channel_meta.external_thread_id == "99"
+    assert incoming.external_reply_to_id == 455
+
+    assert %ReplyContext{
+             external_message_id: 455,
+             text: "Look at this",
+             author: %Author{user_id: "222", is_bot: true}
+           } = incoming.reply_context
+  end
+
+  test "normalizes a reply to a human without a username or text" do
+    message = %{
+      chat: %{id: -789, type: "group"},
+      reply_to_message: %{message_id: 455, from: %{id: 222, first_name: "Jane", is_bot: false}}
+    }
+
+    assert {:ok, incoming} = Adapter.transform_incoming(%{message: message})
+
+    assert %ReplyContext{
+             external_message_id: 455,
+             text: nil,
+             author: %Author{user_id: "222", user_name: "222", full_name: "Jane", is_bot: false}
+           } = incoming.reply_context
+  end
+
+  test "uses the sender chat identity for messages sent on behalf of a chat" do
+    message = %{
+      chat: %{id: -789, type: "supergroup"},
+      reply_to_message: %{
+        message_id: 455,
+        from: %{id: 1_087_968_824, first_name: "Group", is_bot: true},
+        sender_chat: %{id: -789, title: "Group"}
+      }
+    }
+
+    assert {:ok, incoming} = Adapter.transform_incoming(%{message: message})
+    assert %ReplyContext{author: %Author{user_id: "-789", is_bot: false}} = incoming.reply_context
+  end
+
+  test "preserves a partial reply without inventing a missing author or target" do
+    message = %{chat: %{id: -789, type: "group"}}
+
+    for reply <- [%{message_id: 455}, %{message_id: 455, from: %{first_name: "Jido"}}] do
+      assert {:ok, incoming} =
+               Adapter.transform_incoming(%{message: Map.put(message, :reply_to_message, reply)})
+
+      assert incoming.external_reply_to_id == 455
+      assert %ReplyContext{external_message_id: 455, author: nil, text: nil} = incoming.reply_context
+    end
+
+    for reply <- [nil, %{}, %{message_id: %{}, text: "No ID"}] do
+      assert {:ok, incoming} =
+               Adapter.transform_incoming(%{message: Map.put(message, :reply_to_message, reply)})
+
+      assert incoming.external_reply_to_id == nil
+      assert incoming.reply_context == nil
+    end
   end
 
   test "transform_incoming/1 extracts media" do
