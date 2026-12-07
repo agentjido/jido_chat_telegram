@@ -9,11 +9,13 @@ defmodule Jido.Chat.Telegram.Adapter do
   @photo_size_media_type "image/jpeg"
 
   alias Jido.Chat.{
+    Author,
     ChannelInfo,
     EphemeralMessage,
     EventEnvelope,
     FileUpload,
     Incoming,
+    ReplyContext,
     Response,
     WebhookRequest,
     WebhookResponse
@@ -881,18 +883,19 @@ defmodule Jido.Chat.Telegram.Adapter do
     chat_type = parse_chat_type(map_get(chat, [:type, "type"]))
 
     thread_id = map_get(message, [:message_thread_id, "message_thread_id"])
+    reply_context = reply_context(map_get(message, [:reply_to_message, "reply_to_message"]))
 
     {:ok,
      Incoming.new(%{
        external_room_id: map_get(chat, [:id, "id"]),
        external_user_id: map_get(from, [:id, "id"]),
-       # A photo or document carries the sender's words in `caption`, never in `text` —
-       # Telegram sets one or the other, so the caption is the message text.
-       text: map_get(message, [:text, "text"]) || map_get(message, [:caption, "caption"]),
+       text: message_text(message),
        media: extract_media(message),
        username: map_get(from, [:username, "username"]),
        display_name: map_get(from, [:first_name, "first_name"]),
        external_message_id: map_get(message, [:message_id, "message_id"]),
+       external_reply_to_id: reply_context && reply_context.external_message_id,
+       reply_context: reply_context,
        timestamp: map_get(message, [:date, "date"]),
        external_thread_id: stringify(thread_id),
        chat_type: chat_type,
@@ -908,6 +911,42 @@ defmodule Jido.Chat.Telegram.Adapter do
        },
        raw: normalize_metadata(message)
      })}
+  end
+
+  defp message_text(message), do: map_get(message, [:text, "text"]) || map_get(message, [:caption, "caption"])
+
+  defp reply_context(message) do
+    case map_get(message, [:message_id, "message_id"]) do
+      id when is_integer(id) or (is_binary(id) and id != "") ->
+        ReplyContext.new(%{
+          external_message_id: id,
+          text: message_text(message),
+          author: reply_author(message)
+        })
+
+      _ ->
+        nil
+    end
+  end
+
+  defp reply_author(message) do
+    # Telegram can supply a placeholder user in `from` for a message sent on behalf of a chat.
+    sender = map_get(message, [:sender_chat, "sender_chat"]) || map_get(message, [:from, "from"])
+
+    case map_get(sender, [:id, "id"]) do
+      id when is_integer(id) or (is_binary(id) and id != "") ->
+        user_id = stringify(id)
+
+        Author.new(%{
+          user_id: user_id,
+          user_name: map_get(sender, [:username, "username"]) || user_id,
+          full_name: map_get(sender, [:first_name, "first_name", :title, "title"]),
+          is_bot: map_get(sender, [:is_bot, "is_bot"]) == true
+        })
+
+      _ ->
+        nil
+    end
   end
 
   defp parse_slash_command(text) when is_binary(text) do
