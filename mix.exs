@@ -57,7 +57,7 @@ defmodule Jido.Chat.Telegram.MixProject do
 
   defp deps do
     [
-      {:jido_chat, github: "jat10/jido_chat", branch: "feat/audio-role"},
+      {:jido_chat, github: "agentjido/jido_chat", ref: "093db8e8ff394074adcfe039bd5be5f88e73775a"},
       {:ex_gram, "~> 0.69"},
       {:req, "~> 0.7.1"},
       {:jason, "~> 1.4"},
