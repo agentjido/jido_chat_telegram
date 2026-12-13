@@ -1131,11 +1131,11 @@ defmodule Jido.Chat.Telegram.Adapter do
     |> maybe_append_photo(photos)
     |> maybe_append_sticker(sticker)
     |> maybe_append_media(:file, animation)
-    |> maybe_append_media(:audio, audio)
-    |> maybe_append_media(:audio, voice)
+    |> maybe_append_media(:audio, audio, :audio_file)
+    |> maybe_append_media(:audio, voice, :voice_note)
     |> maybe_append_media(:video, video)
     |> maybe_append_media(:video, video_note)
-    |> maybe_append_media(:file, document)
+    |> maybe_append_media(:file, document, :audio_file)
     |> Enum.uniq_by(& &1.url)
   end
 
@@ -1163,9 +1163,10 @@ defmodule Jido.Chat.Telegram.Adapter do
 
   defp maybe_append_sticker(media, _), do: media
 
-  defp maybe_append_media(media, kind, value) do
+  defp maybe_append_media(media, kind, value, audio_role \\ nil) do
     case normalize_telegram_media(kind, value) do
       nil -> media
+      %{kind: :audio} = entry when not is_nil(audio_role) -> media ++ [Map.put(entry, :audio_role, audio_role)]
       entry -> media ++ [entry]
     end
   end

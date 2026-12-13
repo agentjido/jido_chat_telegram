@@ -5,7 +5,7 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
 
   alias Jido.Chat
   alias Jido.Chat.Adapter, as: ChatAdapter
-  alias Jido.Chat.{Author, Capabilities, FileUpload, ReplyContext}
+  alias Jido.Chat.{Author, Capabilities, FileUpload, Media, ReplyContext}
   alias Jido.Chat.Telegram.Adapter
 
   setup_all do
@@ -334,6 +334,36 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
              incoming.media
   end
 
+  test "transform_incoming/1 assigns audio roles from the Telegram message field" do
+    message = %{
+      "message_id" => 456,
+      "date" => 1_706_745_600,
+      "chat" => %{"id" => 789, "type" => "private"}
+    }
+
+    for {field, role} <- [{"voice", :voice_note}, {"audio", :audio_file}, {"document", :audio_file}] do
+      attachment = %{"file_id" => "#{field}-file", "mime_type" => "audio/ogg"}
+      update = %{"message" => Map.put(message, field, attachment)}
+
+      assert {:ok, incoming} = Adapter.transform_incoming(update)
+      assert [%Media{kind: :audio, audio_role: ^role, media_type: "audio/ogg"}] = incoming.media
+    end
+  end
+
+  test "transform_incoming/1 assigns the voice note role without a MIME type" do
+    update = %{
+      "message" => %{
+        "message_id" => 456,
+        "date" => 1_706_745_600,
+        "chat" => %{"id" => 789, "type" => "private"},
+        "voice" => %{"file_id" => "voice-file", "duration" => 7}
+      }
+    }
+
+    assert {:ok, incoming} = Adapter.transform_incoming(update)
+    assert [%Media{kind: :audio, audio_role: :voice_note, media_type: nil}] = incoming.media
+  end
+
   test "transform_incoming/1 prefers an available photo MIME type to the fallback" do
     update = %{
       "message" => %{
@@ -645,7 +675,7 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
 
     assert {:ok, incoming} = Adapter.transform_incoming(update)
     assert incoming.text == "please summarise this"
-    assert [%{kind: :file}] = incoming.media
+    assert [%Media{kind: :file, audio_role: nil}] = incoming.media
   end
 
   test "transform_incoming/1 errors for missing/unsupported updates" do
