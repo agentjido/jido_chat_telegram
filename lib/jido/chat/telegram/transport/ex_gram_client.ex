@@ -405,6 +405,7 @@ defmodule Jido.Chat.Telegram.Transport.ExGramClient do
     params
     |> normalize_message_id(:message_id)
     |> normalize_message_id(:reply_to_message_id)
+    |> normalize_message_id(:message_thread_id)
   end
 
   defp normalize_message_id(params, key) do
