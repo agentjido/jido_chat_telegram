@@ -921,7 +921,8 @@ defmodule Jido.Chat.Telegram.Adapter do
         ReplyContext.new(%{
           external_message_id: id,
           text: message_text(message),
-          author: reply_author(message)
+          author: reply_author(message),
+          media: extract_media(message)
         })
 
       _ ->

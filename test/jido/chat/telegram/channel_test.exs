@@ -334,6 +334,59 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
              incoming.media
   end
 
+  describe "quoted media" do
+    test "a text reply keeps the original voice note on the quoted message" do
+      incoming = reply_to(%{"voice" => voice("original")}, %{"text" => "And in 2018?"})
+
+      assert incoming.text == "And in 2018?"
+      assert incoming.media == []
+      assert incoming.external_reply_to_id == 42
+      assert incoming.reply_context.external_message_id == 42
+
+      assert [%Media{kind: :audio, audio_role: :voice_note, media_type: "audio/ogg", url: "telegram://file/original"}] =
+               incoming.reply_context.media
+    end
+
+    test "a voice reply keeps its own audio separate from the original text" do
+      incoming = reply_to(%{"text" => "Germany"}, %{"voice" => voice("reply")})
+      assert [%Media{audio_role: :voice_note, url: "telegram://file/reply"}] = incoming.media
+      assert %ReplyContext{text: "Germany", media: []} = incoming.reply_context
+    end
+
+    test "two voice notes keep distinct file references" do
+      incoming = reply_to(%{"voice" => voice("original")}, %{"voice" => voice("reply")})
+      assert [%Media{url: "telegram://file/reply"}] = incoming.media
+      assert [%Media{url: "telegram://file/original"}] = incoming.reply_context.media
+    end
+
+    test "only the directly quoted message contributes media" do
+      quoted = %{
+        "photo" => [%{"file_id" => "photo"}],
+        "caption" => "Final score",
+        "reply_to_message" => %{"message_id" => 41, "voice" => voice("older")}
+      }
+
+      incoming = reply_to(quoted, %{"text" => "When?"})
+      assert incoming.reply_context.text == "Final score"
+      assert [%Media{kind: :image, url: "telegram://file/photo"}] = incoming.reply_context.media
+      assert incoming.media == []
+    end
+  end
+
+  defp voice(id), do: %{"file_id" => id, "mime_type" => "audio/ogg", "duration" => 3}
+
+  defp reply_to(quoted, current) do
+    message =
+      Map.merge(current, %{
+        "message_id" => 43,
+        "chat" => %{"id" => 789, "type" => "private"},
+        "reply_to_message" => Map.put(quoted, "message_id", 42)
+      })
+
+    assert {:ok, incoming} = Adapter.transform_incoming(%{"message" => message})
+    incoming
+  end
+
   test "transform_incoming/1 assigns audio roles from the Telegram message field" do
     message = %{
       "message_id" => 456,
