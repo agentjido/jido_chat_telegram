@@ -882,7 +882,7 @@ defmodule Jido.Chat.Telegram.Adapter do
     from = map_get(message, [:from, "from"]) || %{}
     chat_type = parse_chat_type(map_get(chat, [:type, "type"]))
 
-    thread_id = map_get(message, [:message_thread_id, "message_thread_id"])
+    topic_id = explicit_topic_id(message)
     reply_context = reply_context(map_get(message, [:reply_to_message, "reply_to_message"]))
 
     {:ok,
@@ -897,13 +897,13 @@ defmodule Jido.Chat.Telegram.Adapter do
        external_reply_to_id: reply_context && reply_context.external_message_id,
        reply_context: reply_context,
        timestamp: map_get(message, [:date, "date"]),
-       external_thread_id: stringify(thread_id),
+       external_thread_id: topic_id,
        chat_type: chat_type,
        chat_title: map_get(chat, [:title, "title"]),
        channel_meta: %{
          adapter_name: :telegram,
          external_room_id: map_get(chat, [:id, "id"]),
-         external_thread_id: stringify(thread_id),
+         external_thread_id: topic_id,
          chat_type: chat_type,
          chat_title: map_get(chat, [:title, "title"]),
          is_dm: chat_type == :private,
@@ -911,6 +911,13 @@ defmodule Jido.Chat.Telegram.Adapter do
        },
        raw: normalize_metadata(message)
      })}
+  end
+
+  defp explicit_topic_id(message) do
+    # Telegram can also include message_thread_id on ordinary replies.
+    if map_get(message, [:is_topic_message, "is_topic_message"]) == true do
+      stringify(map_get(message, [:message_thread_id, "message_thread_id"]))
+    end
   end
 
   defp message_text(message), do: map_get(message, [:text, "text"]) || map_get(message, [:caption, "caption"])

@@ -188,11 +188,12 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
     assert incoming.reply_context == nil
     assert incoming.chat_type == :group
     assert incoming.chat_title == "Test Group"
-    assert incoming.external_thread_id == "999"
+    assert incoming.external_thread_id == nil
     assert incoming.channel_meta.adapter_name == :telegram
     assert incoming.channel_meta.external_room_id == 789
-    assert incoming.channel_meta.external_thread_id == "999"
+    assert incoming.channel_meta.external_thread_id == nil
     assert incoming.channel_meta.is_dm == false
+    assert incoming.raw == update["message"]
   end
 
   test "webhook preserves an unmentioned group reply to the bot" do
@@ -220,7 +221,10 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
     assert {:ok, _chat, incoming} = Adapter.handle_webhook(chat, update)
     refute incoming.was_mentioned
     assert incoming.external_room_id == -789
+    assert incoming.external_message_id == 456
+    assert incoming.text == "Yes"
     assert incoming.external_thread_id == nil
+    assert incoming.channel_meta.external_thread_id == nil
     assert incoming.external_reply_to_id == 455
 
     assert %ReplyContext{
@@ -232,8 +236,95 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
     assert_received {:routed_reply, "telegram:-789", ^incoming}
   end
 
+  test "a supergroup text reply with a thread ID needs a true topic flag to be a topic message" do
+    message = %{
+      "message_id" => 43,
+      "chat" => %{"id" => -789, "type" => "supergroup", "is_forum" => false},
+      "text" => "My answer",
+      "message_thread_id" => 42,
+      "reply_to_message" => %{
+        "message_id" => 42,
+        "caption" => "A photo",
+        "photo" => [%{"file_id" => "quoted-photo", "width" => 64, "height" => 64}]
+      }
+    }
+
+    for fields <- [%{}, %{"is_topic_message" => false}, %{"is_topic_message" => "true"}] do
+      reply = Map.merge(message, fields)
+      assert {:ok, incoming} = Adapter.transform_incoming(%{"message" => reply})
+      assert incoming.external_message_id == 43
+      assert incoming.external_reply_to_id == 42
+      assert incoming.external_thread_id == nil
+      assert incoming.channel_meta.external_thread_id == nil
+      assert incoming.text == "My answer"
+      assert incoming.media == []
+      assert incoming.raw == reply
+    end
+  end
+
+  test "an ordinary nested reply keeps the immediate parent rather than the thread root" do
+    message = %{
+      message_id: 43,
+      chat: %{id: -789, type: :supergroup},
+      text: "My answer",
+      message_thread_id: 40,
+      reply_to_message: %{message_id: 42, text: "Follow-up"}
+    }
+
+    assert {:ok, incoming} = Adapter.transform_incoming(%{message: message})
+    assert incoming.external_message_id == 43
+    assert incoming.external_reply_to_id == 42
+    assert %ReplyContext{external_message_id: 42, text: "Follow-up"} = incoming.reply_context
+    assert incoming.external_thread_id == nil
+    assert incoming.channel_meta.external_thread_id == nil
+    assert incoming.raw == message
+  end
+
+  test "a General topic reply without a topic flag has no external thread" do
+    message = %{
+      "message_id" => 43,
+      "chat" => %{"id" => -789, "type" => "supergroup", "is_forum" => true},
+      "text" => "General reply",
+      "message_thread_id" => 42,
+      "reply_to_message" => %{"message_id" => 42}
+    }
+
+    assert {:ok, incoming} = Adapter.transform_incoming(%{"message" => message})
+    assert incoming.external_thread_id == nil
+    assert incoming.channel_meta.external_thread_id == nil
+    assert incoming.external_reply_to_id == 42
+    assert incoming.raw == message
+  end
+
+  test "a captioned message in an explicit topic needs no reply target" do
+    message = %{
+      "message_id" => 43,
+      "chat" => %{"id" => -789, "type" => "supergroup", "is_forum" => true},
+      "is_topic_message" => true,
+      "message_thread_id" => 9,
+      "caption" => "Topic photo",
+      "photo" => [%{"file_id" => "topic-photo", "width" => 64, "height" => 64}]
+    }
+
+    assert {:ok, incoming} = Adapter.transform_incoming(%{"message" => message})
+    assert incoming.external_message_id == 43
+    assert incoming.text == "Topic photo"
+    assert [%Media{kind: :image, url: "telegram://file/topic-photo"}] = incoming.media
+    assert incoming.external_thread_id == "9"
+    assert incoming.channel_meta.external_thread_id == "9"
+    assert incoming.external_reply_to_id == nil
+    assert incoming.reply_context == nil
+    assert incoming.raw == message
+  end
+
   test "webhook keeps the forum topic separate from an ExGram reply target" do
-    chat = Chat.new(user_name: "jido", adapters: %{telegram: Adapter})
+    chat =
+      Chat.new(user_name: "jido", adapters: %{telegram: Adapter})
+      |> Chat.on_subscribed_message(fn thread, incoming ->
+        send(self(), {:routed_reply, thread.id, incoming})
+      end)
+      |> Chat.subscribe("telegram:-789:99")
+
     forum = %ExGram.Model.Chat{id: -789, type: "supergroup", is_forum: true}
 
     message = %ExGram.Model.Message{
@@ -254,6 +345,8 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
     update = %ExGram.Model.Update{update_id: 10, message: message}
     assert {:ok, _chat, incoming} = Adapter.handle_webhook(chat, update)
     refute incoming.was_mentioned
+    assert incoming.external_message_id == 456
+    assert incoming.text == "I see it"
     assert incoming.external_thread_id == "99"
     assert incoming.channel_meta.external_thread_id == "99"
     assert incoming.external_reply_to_id == 455
@@ -263,6 +356,57 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
              text: "Look at this",
              author: %Author{user_id: "222", is_bot: true}
            } = incoming.reply_context
+
+    assert_received {:routed_reply, "telegram:-789:99", ^incoming}
+  end
+
+  test "webhook routes standalone voice notes and captionless voice replies to the same room" do
+    chat =
+      Chat.new(user_name: "jido", adapters: %{telegram: Adapter})
+      |> Chat.on_subscribed_message(fn thread, incoming ->
+        send(self(), {:routed_voice, thread.id, incoming})
+      end)
+      |> Chat.subscribe("telegram:-789")
+
+    standalone = %{
+      "message_id" => 41,
+      "chat" => %{"id" => -789, "type" => "supergroup"},
+      "from" => %{"id" => 111, "first_name" => "Jane"},
+      "voice" => %{"file_id" => "current-voice", "duration" => 7}
+    }
+
+    reply =
+      Map.merge(standalone, %{
+        "message_id" => 43,
+        "message_thread_id" => 42,
+        "reply_to_message" => %{
+          "message_id" => 42,
+          "from" => %{"id" => 222, "first_name" => "Jido", "username" => "jido", "is_bot" => true},
+          "caption" => "Quoted caption",
+          "voice" => %{"file_id" => "quoted-voice", "duration" => 3}
+        }
+      })
+
+    assert {:ok, _chat, standalone_incoming} = Adapter.handle_webhook(chat, %{"message" => standalone})
+    assert {:ok, _chat, reply_incoming} = Adapter.handle_webhook(chat, %{"message" => reply})
+    assert standalone_incoming.external_message_id == 41
+    assert standalone_incoming.external_reply_to_id == nil
+    assert reply_incoming.external_message_id == 43
+    assert reply_incoming.external_reply_to_id == 42
+    assert %ReplyContext{text: "Quoted caption", author: %Author{is_bot: true}} = reply_incoming.reply_context
+
+    for incoming <- [standalone_incoming, reply_incoming] do
+      assert incoming.external_thread_id == nil
+      assert incoming.channel_meta.external_thread_id == nil
+      assert incoming.text == nil
+
+      assert [%Media{kind: :audio, audio_role: :voice_note, url: "telegram://file/current-voice"}] =
+               incoming.media
+
+      assert_received {:routed_voice, "telegram:-789", ^incoming}
+    end
+
+    assert reply_incoming.raw == reply
   end
 
   test "normalizes a reply to a human without a username or text" do
