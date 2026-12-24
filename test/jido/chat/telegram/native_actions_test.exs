@@ -208,6 +208,21 @@ defmodule Jido.Chat.Telegram.NativeActionsTest do
     assert {:ok, ^completed} = Jido.Signal.Catalog.decode(catalog, json)
   end
 
+  test "actions/0 lists every Telegram Action module and catalog/0 matches the configured catalog" do
+    {:ok, modules} = :application.get_key(:jido_chat_telegram, :modules)
+
+    chat_actions =
+      Enum.filter(modules, fn module ->
+        Code.ensure_loaded?(module) and
+          Jido.ChatAction in List.flatten(Keyword.get_values(module.__info__(:attributes), :behaviour))
+      end)
+
+    assert Enum.sort(Telegram.actions()) == Enum.sort(chat_actions)
+
+    client = Client.new!(Telegram.Adapter, id: "telegram.catalog", credentials: %{token: "token"})
+    assert Telegram.catalog() == Jido.Chat.catalog(client)
+  end
+
   test "unsupported media captions and non-numeric draft rooms fail before I/O" do
     for action <- [Telegram.SendSticker, Telegram.SendVideoNote] do
       valid =

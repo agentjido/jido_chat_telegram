@@ -2,11 +2,14 @@
 
 ## V3 local integration
 
-This branch requires the Jido Chat V3 API. Local development uses the sibling
-`../jido_chat` package so adapter checks run against the current V3 working
-tree. Select a released Hex constraint only as part of later publication work.
+This branch requires the Jido Chat V3 API. `mix.exs` pins `jido_chat` to the
+V3 commit this adapter was written against, so `mix deps.get` works in a fresh
+clone. Select a released Hex constraint only as part of later publication work.
 
 Stateless Telegram provider library for the next major release of Jido Chat.
+
+Chat IDs such as `room_id` are strings, for example `"123456789"` or
+`"-1001234567890"`. Take them from a received message's `room_id`.
 
 ```elixir
 client = Jido.Chat.Client.new!(Jido.Chat.Telegram.Adapter,
@@ -72,11 +75,27 @@ ref = uploaded.data["result"]["resource_ref"]
 {:ok, ^uploaded} = Jido.Signal.Catalog.decode(catalog, json)
 ```
 
-Upload Signals have a 262,144-byte envelope limit. Use core `Jido.Chat.SendFile`
-with a client-scoped local file reference for larger uploads. Do not put tokens
+Upload Signals have a 262,144-byte envelope limit, and inline `content_base64`
+is capped at 240,000 characters, about 175 KB of file data. Use core
+`Jido.Chat.SendFile` with a client-scoped local file reference for larger uploads. Do not put tokens
 or raw provider structs in a Signal.
 
 ```elixir
+draft_signal = Jido.Chat.Signal.Policy.new!(Jido.Chat.Telegram.Signal.SendDraft, %{
+  "client_id" => client.id,
+  "request_id" => "draft:1",
+  "room_id" => room_id,
+  "draft_id" => 1,
+  "text" => "Thinking..."
+})
+
+message_signal = Jido.Chat.Signal.Policy.new!(Jido.Chat.Signal.SendMessage, %{
+  "client_id" => client.id,
+  "request_id" => "message:1",
+  "room_id" => room_id,
+  "text" => "Done"
+})
+
 defmodule ReplyFlow do
   use Jido.Flow, name: "telegram_reply"
 
@@ -107,7 +126,7 @@ Jido.Chat.edit_message(client, room_id, message_id, "Updated")
 Jido.Chat.add_reaction(client, room_id, message_id, "👍")
 Jido.Chat.remove_reaction(client, room_id, message_id, "👍")
 Jido.Chat.delete_message(client, room_id, message_id)
-{:ok, downloaded} = Jido.Chat.download_file(client, resource_ref)
+{:ok, downloaded} = Jido.Chat.download_file(client, ref)
 bytes = Base.decode64!(downloaded.data["result"]["content_base64"])
 {:ok, metadata} = Jido.Chat.fetch_metadata(client, room_id)
 {:ok, typing} = Jido.Chat.start_typing(client, room_id)
@@ -145,13 +164,17 @@ The source is consumed once in the Jido.Exec execution task. The adapter adds no
 worker, queue, process tree, or stored stream state. A host can also compose the
 individual SendDraft and SendMessage Actions directly, as in the Flow above.
 
-`FetchUpdates` accepts `offset`, `limit`, `timeout`, and `allowed_updates`. Its
+`FetchUpdates` accepts `offset`, `limit`, `timeout`, and `allowed_updates`.
+Its `timeout` is Telegram's long-poll wait in seconds, from 0 to 50, not the
+execution `timeout` in milliseconds. Its
 result contains serialized native Signal envelopes. Decode them with `Jido.Chat.catalog(client)`. The host stores `next_offset` and schedules the next call. A host with
 webhook delivery passes each update to `Jido.Chat.normalize/3` instead.
 
 The host supplies credentials and owns listeners, acknowledgements, duplicate
 checks, storage, and retries. The adapter does not retain Clients or provider
-deliveries. Use `transport: MyTransport` to select a test or host transport.
+deliveries. To select a test or host transport, pass a module that implements
+`Jido.Chat.Telegram.Transport` to `Jido.Chat.Client.new!/2` as
+`transport: MyTransport`. The default is `Jido.Chat.Telegram.Transport.ExGramClient`.
 
 Binding, resource storage, listener factories, and managed ingress workers are
 removed. Low-level provider transports remain available. Normalizer and Membership are internal helpers.
@@ -223,7 +246,7 @@ MIX_ENV=test RUN_LIVE_TELEGRAM_TESTS=true \
   mix run examples/live_proof.exs
 ```
 
-Managed bridge bindings belong in Jido Chat Runtime. The legacy Ingress,
+Managed bridge bindings belong in `Jido.Chat.Runtime` in Jido Chat core. The legacy Ingress,
 Extensions, FileInfo, MediaMessage, option structs, and keyboard structs are removed.
 The adapter exposes only native callbacks. Use Actions for provider operations.
 GetFile and DownloadFile share one validated file resolver. SendFile and provider
@@ -238,7 +261,10 @@ media Actions share the same source schema and upload implementation.
 
 Put a webhook secret in `Client.credentials.secret_token`. SetWebhook sends it
 privately. `Jido.Chat.Telegram.Webhook.verify(client, headers)` checks that secret
-without I/O. The host owns HTTP responses, polling loops, offsets, and retries.
+without I/O. It reads the `x-telegram-bot-api-secret-token` header in any case
+from a map or a list of `{name, value}` pairs. It returns
+`{:error, :missing_webhook_secret}` when the Client has no secret and
+`{:error, :invalid_webhook_secret}` when the header is absent or wrong. The host owns HTTP responses, polling loops, offsets, and retries.
 
 The shared Action, Flow, Router, and Dispatch proof is in the core package at
 `integration/stateless`. See the core `guides/static_sdk.md` for the full API.

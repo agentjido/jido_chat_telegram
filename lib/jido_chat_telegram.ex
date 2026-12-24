@@ -3,8 +3,10 @@ defmodule Jido.Chat.Telegram do
   Telegram adapter package for `Jido.Chat`.
 
   Use core Chat Actions with this adapter. Telegram-specific Actions use the
-  same Client, Signal, Flow, and Router contracts. The host owns all runtime
-  processes, update offsets, draft timing, and retries.
+  same Client, Signal, Flow, and Router contracts. The adapter starts no
+  processes. The host owns update offsets and retries. The adapter supplies
+  only defaults the host can override: `stream_text` writes intermediate
+  updates every 1000 ms, and `Jido.Chat.Telegram.Source` polls every 1000 ms.
   """
 
   alias Jido.Chat.Telegram.Adapter
@@ -59,7 +61,11 @@ defmodule Jido.Chat.Telegram do
   @spec signal_definitions() :: [module()]
   def signal_definitions, do: Enum.flat_map(actions(), & &1.signal_definitions())
 
-  @doc "Returns a catalog with core Chat and Telegram extension definitions."
+  @doc """
+  Returns a catalog with core Chat and Telegram extension definitions.
+
+  It equals `Jido.Chat.catalog(client)` for a Telegram Client and needs no Client.
+  """
   @spec catalog() :: Jido.Signal.Catalog.t()
   def catalog, do: Jido.Signal.Catalog.new!(Jido.Chat.signal_definitions() ++ signal_definitions())
 end
