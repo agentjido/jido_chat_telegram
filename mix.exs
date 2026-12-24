@@ -2,6 +2,7 @@ defmodule Jido.Chat.Telegram.MixProject do
   use Mix.Project
 
   @version "3.0.0-dev"
+  @jido_chat_ref "c0e1cf36e3ae3ca205427f8aa992951458915425"
   @source_url "https://github.com/agentjido/jido_chat_telegram"
   @description "Telegram adapter package for Jido.Chat"
 
@@ -56,8 +57,13 @@ defmodule Jido.Chat.Telegram.MixProject do
   defp elixirc_paths(:test), do: ["lib", "test/support"]
   defp elixirc_paths(_), do: ["lib"]
 
+  # Plumbline requires Elixir 1.20. Keep it in the lock on older versions.
+  defp plumbline_envs do
+    if Version.match?(System.version(), "~> 1.20"), do: [:dev, :test], else: []
+  end
+
   defp chat_dependency do
-    {:jido_chat, path: "../jido_chat"}
+    {:jido_chat, github: "agentjido/jido_chat", ref: @jido_chat_ref}
   end
 
   defp deps do
@@ -77,7 +83,8 @@ defmodule Jido.Chat.Telegram.MixProject do
       {:ex_doc, "~> 0.40.4", only: :dev, runtime: false},
       {:excoveralls, "~> 0.18", only: [:dev, :test]},
       {:git_hooks, "~> 0.8", only: [:dev, :test], runtime: false},
-      {:git_ops, "~> 2.9", only: :dev, runtime: false}
+      {:git_ops, "~> 2.9", only: :dev, runtime: false},
+      {:plumbline, "1.0.0-rc.1", only: plumbline_envs(), runtime: false}
     ]
   end
 
@@ -121,6 +128,26 @@ defmodule Jido.Chat.Telegram.MixProject do
         "README.md",
         "CONTRIBUTING.md",
         "guides/contracts.md"
+      ],
+      groups_for_extras: [
+        Guides: ["guides/contracts.md"]
+      ],
+      # ExDoc places each module in the first group that matches it.
+      groups_for_modules: [
+        Adapter: [
+          Jido.Chat.Telegram,
+          Jido.Chat.Telegram.Adapter,
+          Jido.Chat.Telegram.ExGramAdapter,
+          Jido.Chat.Telegram.Source,
+          Jido.Chat.Telegram.Webhook
+        ],
+        Transport: [
+          Jido.Chat.Telegram.Transport,
+          Jido.Chat.Telegram.Transport.ExGramClient
+        ],
+        "Request Signals": [~r/^Jido\.Chat\.Telegram\.Signal\./],
+        "Result Signals": [~r/^Jido\.Chat\.Telegram\.\w+\.(Completed|Failed)$/],
+        Actions: [~r/^Jido\.Chat\.Telegram\.\w+$/]
       ]
     ]
   end

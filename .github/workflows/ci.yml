@@ -27,3 +27,27 @@ jobs:
       hex_package_command: MIX_ENV=prod mix hex.build
       docs_command: mix docs -f html -f markdown
       test_command: mix test && mix test.contracts
+
+  plumbline:
+    name: Plumbline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            deps
+            _build
+            priv/plts
+          key: plumbline-${{ runner.os }}-otp29-elixir1.20-${{ hashFiles('mix.lock') }}
+      - run: mix deps.get --check-locked
+      - run: mix compile --warnings-as-errors
+      # Assess the committed standard offline. LLM reviews stay local and are never run here.
+      - run: mix plumbline
