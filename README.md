@@ -1,7 +1,8 @@
 # Jido Chat Telegram
 
 > [!IMPORTANT]
-> **The standalone Telegram adapter is planned for deprecation.** The adapter is included in the [Jido Chat v3 source](https://github.com/agentjido/jido_chat/tree/release/v3).
+> **This package is the maintained legacy line of the Telegram adapter.** It receives bug fixes for existing users of Jido Chat 1.x.
+> Future adapter work is consolidated into Jido Chat v3 in [agentjido/jido_chat](https://github.com/agentjido/jido_chat).
 >
 > Check the Telegram setup and supported operations in Jido Chat before changing dependencies.
 
