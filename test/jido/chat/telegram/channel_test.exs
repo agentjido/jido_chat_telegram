@@ -386,6 +386,7 @@ defmodule Jido.Chat.Telegram.AdapterSurfaceTest do
     refute_receive {:wire, _, _, _}
   end
 
+  @tag requirement: "webhook secret verification"
   test "webhook verification is pure and requires a configured secret" do
     assert :ok = Telegram.Webhook.verify(client(), [{"X-Telegram-Bot-Api-Secret-Token", "private-secret"}])
     assert {:error, :invalid_webhook_secret} = Telegram.Webhook.verify(client(), %{})

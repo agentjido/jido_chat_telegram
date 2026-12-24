@@ -312,3 +312,10 @@ source Jido.Chat.Telegram.Source, emit: "jido.chat.message.received"
 The Plugin starts the shared Sensor. `Telegram.Source.mode/0` returns `:poll`.
 The source owns the 1,000 ms polling default. Optional source
 `options: [interval: 2_000]` changes this delay.
+
+## Components
+
+| Component | Owner |
+| --- | --- |
+| [Adapter, Action, and Signal contracts](guides/contracts.md) | Mike Hostetler |
+| [Live examples](examples/README.md) | Mike Hostetler |
