@@ -2,6 +2,7 @@ defmodule Jido.Chat.Telegram.MixProject do
   use Mix.Project
 
   @version "3.0.0-dev"
+  # Jido Chat V3 before 257bb1b, which moved this adapter into jido_chat itself.
   @jido_chat_ref "c0e1cf36e3ae3ca205427f8aa992951458915425"
   @source_url "https://github.com/agentjido/jido_chat_telegram"
   @description "Telegram adapter package for Jido.Chat"
@@ -62,8 +63,18 @@ defmodule Jido.Chat.Telegram.MixProject do
     if Version.match?(System.version(), "~> 1.20"), do: [:dev, :test], else: []
   end
 
+  # Set JIDO_CHAT_PATH to develop against a local Jido Chat checkout.
   defp chat_dependency do
-    {:jido_chat, github: "agentjido/jido_chat", ref: @jido_chat_ref}
+    case {Mix.env(), System.get_env("JIDO_CHAT_PATH")} do
+      {env, path} when env in [:dev, :test] and is_binary(path) and path != "" ->
+        {:jido_chat, path: Path.expand(path, __DIR__), override: true}
+
+      {env, _path} when env in [:dev, :test] ->
+        {:jido_chat, github: "agentjido/jido_chat", ref: @jido_chat_ref, override: true}
+
+      _ ->
+        {:jido_chat, "~> 3.0.0-dev"}
+    end
   end
 
   defp deps do
@@ -72,6 +83,8 @@ defmodule Jido.Chat.Telegram.MixProject do
       {:ex_gram, "~> 0.69"},
       {:jason, "~> 1.4"},
       chat_dependency(),
+      # The pinned core asks for mdex ~> 0.14.2; later V3 cores take the patched 0.15 line.
+      {:mdex, "~> 0.15.0", only: [:dev, :test], override: true},
       {:req, "~> 0.7.1"},
 
       # Development and test dependencies

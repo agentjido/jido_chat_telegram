@@ -2,9 +2,10 @@
 
 ## V3 local integration
 
-This branch requires the Jido Chat V3 API. `mix.exs` pins `jido_chat` to the
-V3 commit this adapter was written against, so `mix deps.get` works in a fresh
-clone. Select a released Hex constraint only as part of later publication work.
+This branch requires the Jido Chat V3 API. In dev and test, `mix.exs` pins
+`jido_chat` to the V3 commit this adapter was written against, so `mix deps.get`
+works in a fresh clone. Set `JIDO_CHAT_PATH` to use a local Jido Chat checkout
+instead. Packages built for Hex depend on `jido_chat ~> 3.0.0-dev`.
 
 Stateless Telegram provider library for the next major release of Jido Chat.
 
