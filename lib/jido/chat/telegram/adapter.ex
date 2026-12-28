@@ -38,6 +38,10 @@ defmodule Jido.Chat.Telegram.Adapter do
 
   alias Jido.Chat.Telegram.Transport.ExGramClient
 
+  require Logger
+
+  @missing_secret_warned {__MODULE__, :missing_webhook_secret_warned}
+
   @impl true
   def channel_type, do: :telegram
 
@@ -870,10 +874,26 @@ defmodule Jido.Chat.Telegram.Adapter do
       opts[:secret_token] || Application.get_env(:jido_chat_telegram, :telegram_webhook_secret)
 
     if is_nil(expected) do
+      warn_missing_webhook_secret()
       :ok
     else
       actual = header_value(headers, "x-telegram-bot-api-secret-token")
       if actual == expected, do: :ok, else: {:error, :invalid_webhook_secret}
+    end
+  end
+
+  # Accepting unsigned webhooks stays the default in 1.x for compatibility, so
+  # warn once per VM instead of on every request.
+  defp warn_missing_webhook_secret do
+    unless :persistent_term.get(@missing_secret_warned, false) do
+      :persistent_term.put(@missing_secret_warned, true)
+
+      Logger.warning(
+        "Jido.Chat.Telegram.Adapter is accepting webhooks without verifying a secret token. " <>
+          "Anyone who can reach the webhook URL can send forged updates. Set " <>
+          "config :jido_chat_telegram, telegram_webhook_secret: ... or pass :secret_token, " <>
+          "and register the same value as secret_token with Telegram's setWebhook."
+      )
     end
   end
 
